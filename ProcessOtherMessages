@@ -1,0 +1,117 @@
+Option Explicit
+Sub ProcessOtherMessages()
+    Dim ws1 As Worksheet, ws2 As Worksheet
+    Dim lastRow As Long, i As Long, outRow As Long
+    Dim responder As String, sender As String, format As String
+    Dim dictSenders As Object
+    Dim dictResponders As Object
+    Dim dictFormats As Object
+    Dim arrSenders As Variant
+    Dim baseFormat As String
+    
+    Set ws1 = ThisWorkbook.Sheets("Sheet1")
+    Set ws2 = ThisWorkbook.Sheets("Sheet3") ' Używamy Sheet3 dla innych wiadomości
+    
+    ' Wyczyść Sheet3
+    ws2.Cells.ClearContents
+    ws2.Range("A1:E1").Value = Array("Client", "Recipient DN", "Sender", "Format", "Message Count")
+    
+    lastRow = ws1.Cells(ws1.Rows.Count, "A").End(xlUp).Row
+    
+    Set dictResponders = CreateObject("Scripting.Dictionary")
+    
+    ' --- ZBIERAMY DANE Z formatów INNYCH NIŻ camt.053 i camt.054 ---
+    For i = 2 To lastRow
+        format = Trim(ws1.Cells(i, "D").Value)
+        
+        ' Filtr - ODWROTNY - bierzemy wszystko OPRÓCZ camt.053 i camt.054
+        If Not (InStr(1, format, "camt.053", vbTextCompare) = 1 _
+           Or InStr(1, format, "camt.054", vbTextCompare) = 1) Then
+            
+            ' Pomijamy puste formaty
+            If format <> "" Then
+            
+                responder = Trim(ws1.Cells(i, "B").Value) ' Responder (kolumna B)
+                sender = Trim(ws1.Cells(i, "C").Value)    ' Requestor (kolumna C)
+                
+                If responder <> "" Then
+                
+                    ' Wyciągamy podstawowy format (np. z "pacs.009.001.08" robimy "pacs.009")
+                    baseFormat = ExtractBaseFormat(format)
+                    
+                    ' Jeśli pierwszy raz widzimy respondenta › tworzymy rekord
+                    If Not dictResponders.Exists(responder) Then
+                        Set dictSenders = CreateObject("Scripting.Dictionary")
+                        dictSenders(sender) = 1
+                        
+                        ' Tworzymy Dictionary dla formatów (żeby były unikalne)
+                        Set dictFormats = CreateObject("Scripting.Dictionary")
+                        dictFormats(baseFormat) = 1
+                        
+                        ' Przechowujemy: SenderList + Formats + MessageCount
+                        Set dictResponders(responder) = CreateObject("Scripting.Dictionary")
+                        Set dictResponders(responder)("Senders") = dictSenders
+                        Set dictResponders(responder)("Formats") = dictFormats
+                        dictResponders(responder)("Count") = 1
+                        
+                    Else
+                        ' Jeśli Responder już istnieje › dopisujemy unikalnego Sendera
+                        Set dictSenders = dictResponders(responder)("Senders")
+                        dictSenders(sender) = 1
+                        
+                        ' Dopisujemy unikalny Format
+                        Set dictFormats = dictResponders(responder)("Formats")
+                        dictFormats(baseFormat) = 1
+                        
+                        ' Zwiększamy licznik wiadomości
+                        dictResponders(responder)("Count") = dictResponders(responder)("Count") + 1
+                    End If
+                End If
+            End If
+        End If
+    Next i
+    
+    
+    ' --- ZAPIS DO SHEET3 ---
+    outRow = 2
+    Dim key As Variant
+    Dim arrFormats As Variant
+    
+    For Each key In dictResponders.Keys
+        
+        ' Recipient DN (kolumna B w Sheet3)
+        ws2.Cells(outRow, "B").Value = key
+        
+        ' Sender list (unikalne, linia po linii)
+        arrSenders = dictResponders(key)("Senders").Keys
+        ws2.Cells(outRow, "C").Value = Join(arrSenders, vbCrLf)
+        ws2.Cells(outRow, "C").WrapText = True
+        
+        ' Format list (unikalne, linia po linii - pacs.009, camt.056, camt.057, camt.058)
+        arrFormats = dictResponders(key)("Formats").Keys
+        ws2.Cells(outRow, "D").Value = Join(arrFormats, vbCrLf)
+        ws2.Cells(outRow, "D").WrapText = True
+        
+        ' Message Count (liczba wiadomości dla tego Respondera)
+        ws2.Cells(outRow, "E").Value = dictResponders(key)("Count")
+        
+        outRow = outRow + 1
+    Next key
+    
+    MsgBox "Finished processing other messages (pacs.009, camt.056, camt.057, camt.058). Found " & dictResponders.Count & " responders.", vbInformation
+End Sub
+
+' Funkcja pomocnicza do wyciągnięcia podstawowego formatu
+Function ExtractBaseFormat(fullFormat As String) As String
+    Dim parts() As String
+    parts = Split(fullFormat, ".")
+    
+    ' Jeśli mamy co najmniej 2 części (np. "pacs.009"), zwracamy je
+    If UBound(parts) >= 1 Then
+        ExtractBaseFormat = parts(0) & "." & parts(1)
+    Else
+        ' Jeśli format jest nietypowy, zwracamy cały
+        ExtractBaseFormat = fullFormat
+    End If
+End Function
+
